@@ -1,0 +1,1148 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <title>异界舆图 · Real-World Fantasy Atlas</title>
+  <style>
+    :root {
+      --ink: #2b1e14;
+      --ink-soft: rgba(43, 30, 20, 0.68);
+      --vellum: rgba(244, 234, 212, 0.9);
+      --vellum-strong: rgba(248, 240, 222, 0.96);
+      --gold: #b6842d;
+      --arcane: #3b7ea1;
+      --border: rgba(110, 79, 44, 0.34);
+    }
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; user-select: none; }
+    html, body {
+      margin: 0; padding: 0; width: 100%; height: 100%;
+      overflow: hidden; background: #dfd1b4;
+      font-family: "Songti SC", "STSong", "Noto Serif SC", Georgia, serif;
+      color: var(--ink);
+      touch-action: none;
+    }
+    #map-canvas {
+      position: fixed; inset: 0; width: 100%; height: 100%;
+      display: block; touch-action: none;
+    }
+    /* Subtle hand-drawn parchment vignette */
+    .vignette {
+      position: fixed; inset: 0; pointer-events: none; z-index: 2;
+      background:
+        radial-gradient(circle at 50% 48%, transparent 56%, rgba(62, 41, 20, 0.24) 100%),
+        linear-gradient(180deg, rgba(247, 236, 212, 0.18) 0%, transparent 16%, transparent 84%, rgba(56, 37, 18, 0.2) 100%);
+    }
+    /* Minimal compass title whisper at top-left */
+    .cartouche {
+      position: fixed;
+      top: max(14px, env(safe-area-inset-top, 14px));
+      left: max(14px, env(safe-area-inset-left, 14px));
+      z-index: 5;
+      pointer-events: auto;
+      display: flex; align-items: center; gap: 8px;
+      padding: 6px 12px;
+      background: var(--vellum);
+      backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      box-shadow: 0 4px 16px rgba(43, 30, 20, 0.1);
+      font-size: 13px; letter-spacing: 0.06em;
+      cursor: pointer;
+    }
+    .cartouche-dot {
+      width: 7px; height: 7px; border-radius: 50%;
+      background: var(--gold);
+      box-shadow: 0 0 8px rgba(182, 132, 45, 0.8);
+    }
+    .cartouche-dot.live {
+      background: #2f8f83;
+      box-shadow: 0 0 9px rgba(47, 143, 131, 0.9);
+    }
+    /* Unobtrusive bottom-right parchment slips */
+    .corner-tools {
+      position: fixed;
+      right: max(14px, env(safe-area-inset-right, 14px));
+      bottom: max(16px, env(safe-area-inset-bottom, 16px));
+      z-index: 5;
+      display: flex; gap: 8px; align-items: center;
+    }
+    .slip-btn {
+      appearance: none; border: 1px solid var(--border);
+      background: var(--vellum);
+      backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
+      color: var(--ink);
+      font-family: inherit; font-size: 12.5px; letter-spacing: 0.05em;
+      padding: 7px 12px; border-radius: 999px;
+      box-shadow: 0 4px 14px rgba(43, 30, 20, 0.12);
+      cursor: pointer; transition: transform 0.15s ease, background 0.2s ease;
+    }
+    .slip-btn:active { transform: scale(0.95); }
+    .slip-btn.active {
+      background: #2b1e14; color: #f6ecd7; border-color: #2b1e14;
+    }
+    /* Floating 3D->2D place calligraphy labels */
+    #labels-layer {
+      position: fixed; inset: 0; pointer-events: none; z-index: 3; overflow: hidden;
+    }
+    .map-label {
+      position: absolute; transform: translate(-50%, -100%);
+      white-space: nowrap; text-align: center;
+      pointer-events: none;
+      transition: opacity 0.2s ease;
+    }
+    .map-label .fantasy-name {
+      display: inline-block;
+      padding: 2px 8px;
+      background: rgba(246, 237, 217, 0.86);
+      border: 1px solid rgba(110, 79, 44, 0.32);
+      border-radius: 6px;
+      font-size: 12px; font-weight: 600; color: #2b1e14;
+      letter-spacing: 0.06em;
+      box-shadow: 0 2px 8px rgba(35, 22, 10, 0.12);
+    }
+    .map-label.spire .fantasy-name {
+      background: rgba(34, 44, 62, 0.88);
+      color: #f4dfad;
+      border-color: rgba(212, 173, 96, 0.55);
+      font-size: 12.5px;
+    }
+    .map-label .real-name {
+      display: none;
+      margin-top: 2px;
+      font-size: 10.5px;
+      color: rgba(43, 30, 20, 0.78);
+      background: rgba(250, 245, 233, 0.82);
+      padding: 1px 6px;
+      border-radius: 4px;
+    }
+    body.show-real .map-label .real-name { display: inline-block; }
+
+    /* Geolocation & Place Entry Sheet (clean parchment card, disappears once mapped) */
+    .gate-backdrop {
+      position: fixed; inset: 0; z-index: 10;
+      display: flex; align-items: center; justify-content: center;
+      padding: 20px;
+      background: rgba(36, 25, 14, 0.28);
+      backdrop-filter: blur(5px); -webkit-backdrop-filter: blur(5px);
+      transition: opacity 0.3s ease;
+    }
+    .gate-backdrop.hidden { opacity: 0; pointer-events: none; }
+    .gate-card {
+      width: min(390px, 100%);
+      background: var(--vellum-strong);
+      border: 1px solid rgba(110, 79, 44, 0.42);
+      border-radius: 18px;
+      padding: 22px 20px 18px;
+      box-shadow: 0 18px 48px rgba(30, 19, 8, 0.24);
+      text-align: center;
+    }
+    .gate-title {
+      margin: 0 0 6px; font-size: 20px; font-weight: 700; letter-spacing: 0.1em;
+    }
+    .gate-sub {
+      margin: 0 0 16px; font-size: 13px; line-height: 1.55; color: var(--ink-soft);
+    }
+    .locate-primary {
+      width: 100%; appearance: none; border: none;
+      background: linear-gradient(135deg, #2f2115 0%, #4b341f 100%);
+      color: #f7ebd2;
+      font-family: inherit; font-size: 15px; font-weight: 600; letter-spacing: 0.08em;
+      padding: 13px 16px; border-radius: 12px;
+      box-shadow: 0 6px 18px rgba(43, 30, 20, 0.22);
+      cursor: pointer;
+    }
+    .locate-primary:active { transform: scale(0.98); }
+    .gate-status {
+      min-height: 18px; margin: 10px 0 8px;
+      font-size: 12px; color: #7c4d1e;
+    }
+    .search-row {
+      display: flex; gap: 6px; margin-top: 6px;
+    }
+    .search-input {
+      flex: 1; padding: 9px 12px;
+      border: 1px solid var(--border); border-radius: 10px;
+      background: rgba(255, 252, 244, 0.85);
+      color: var(--ink); font-family: inherit; font-size: 13px;
+      outline: none; user-select: text;
+    }
+    .search-btn {
+      padding: 9px 13px; border: 1px solid var(--border); border-radius: 10px;
+      background: rgba(232, 218, 190, 0.9); color: var(--ink);
+      font-family: inherit; font-size: 13px; cursor: pointer;
+    }
+    .preset-row {
+      display: flex; flex-wrap: wrap; gap: 6px; justify-content: center;
+      margin-top: 12px;
+    }
+    .preset-chip {
+      padding: 5px 10px; font-size: 12px;
+      border-radius: 999px; border: 1px solid var(--border);
+      background: rgba(240, 229, 204, 0.75); color: var(--ink);
+      cursor: pointer;
+    }
+    .loading-toast {
+      position: fixed; top: max(54px, calc(env(safe-area-inset-top, 14px) + 40px));
+      left: 50%; transform: translateX(-50%);
+      z-index: 6; pointer-events: none;
+      padding: 6px 14px; border-radius: 999px;
+      background: rgba(43, 30, 20, 0.86); color: #f6ebd4;
+      font-size: 12px; letter-spacing: 0.06em;
+      opacity: 0; transition: opacity 0.25s ease;
+    }
+    .loading-toast.visible { opacity: 1; }
+  </style>
+</head>
+<body>
+  <canvas id="map-canvas"></canvas>
+  <div class="vignette"></div>
+  <div id="labels-layer"></div>
+
+  <div class="cartouche" id="cartouche-btn" title="点击重新定位或切换地点">
+    <span class="cartouche-dot" id="gps-dot"></span>
+    <span id="region-title">异界舆图 · 待定锚</span>
+  </div>
+
+  <div class="loading-toast" id="loading-toast">正在依现实街巷绘刻魔幻舆图…</div>
+
+  <div class="corner-tools">
+    <button class="slip-btn" id="recenter-btn" style="display:none;">回到脚下</button>
+    <button class="slip-btn" id="toggle-real-btn">现实地名</button>
+  </div>
+
+  <div class="gate-backdrop" id="gate-modal">
+    <div class="gate-card">
+      <h1 class="gate-title">异界舆图</h1>
+      <p class="gate-sub">以你此刻脚下的真实街巷、河道与楼宇为骨，实时重绘为羊皮纸上的魔幻大陆。<br/>单指环绕切视角 · 双指缩放与平移地图</p>
+      <button class="locate-primary" id="btn-request-gps">✦ 授权当前真实地理位置</button>
+      <div class="gate-status" id="gate-status">正在请求浏览器定位权限…</div>
+      <div class="search-row">
+        <input class="search-input" id="place-input" type="text" placeholder="或输入路名 / 地标（如：武康路、静安寺）" />
+        <button class="search-btn" id="place-search-btn">前往</button>
+      </div>
+      <div class="preset-row">
+        <span class="preset-chip" data-lat="31.2235" data-lon="121.4453" data-name="静安寺">静安寺</span>
+        <span class="preset-chip" data-lat="31.2044" data-lon="121.4342" data-name="武康路">武康路</span>
+        <span class="preset-chip" data-lat="31.2397" data-lon="121.4998" data-name="陆家嘴">陆家嘴</span>
+        <span class="preset-chip" data-lat="31.2400" data-lon="121.4905" data-name="外滩">外滩</span>
+        <span class="preset-chip" data-lat="31.1947" data-lon="121.4379" data-name="徐家汇">徐家汇</span>
+      </div>
+    </div>
+  </div>
+
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.169.0/build/three.module.js"
+      }
+    }
+  </script>
+
+  <script type="module">
+    import * as THREE from 'three';
+
+    // ------------------------------------------------------------
+    // 1. Scene, Parchment Lighting & Atmospheric Setup
+    // ------------------------------------------------------------
+    const canvas = document.getElementById('map-canvas');
+    const labelsLayer = document.getElementById('labels-layer');
+    const gateModal = document.getElementById('gate-modal');
+    const gateStatus = document.getElementById('gate-status');
+    const loadingToast = document.getElementById('loading-toast');
+    const regionTitle = document.getElementById('region-title');
+    const gpsDot = document.getElementById('gps-dot');
+    const recenterBtn = document.getElementById('recenter-btn');
+    const toggleRealBtn = document.getElementById('toggle-real-btn');
+
+    const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.06;
+
+    const scene = new THREE.Scene();
+    const PARCHMENT_BG = 0xdfd0b0;
+    scene.background = new THREE.Color(PARCHMENT_BG);
+    scene.fog = new THREE.FogExp2(PARCHMENT_BG, 0.00088);
+
+    const camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 4, 4000);
+
+    const hemiLight = new THREE.HemisphereLight(0xfff5de, 0x8b7355, 1.05);
+    scene.add(hemiLight);
+
+    const sunLight = new THREE.DirectionalLight(0xffe7bd, 1.55);
+    sunLight.position.set(280, 460, 240);
+    sunLight.castShadow = true;
+    sunLight.shadow.mapSize.set(2048, 2048);
+    sunLight.shadow.camera.near = 60;
+    sunLight.shadow.camera.far = 1400;
+    const d = 520;
+    sunLight.shadow.camera.left = -d;
+    sunLight.shadow.camera.right = d;
+    sunLight.shadow.camera.top = d;
+    sunLight.shadow.camera.bottom = -d;
+    sunLight.shadow.bias = -0.0005;
+    scene.add(sunLight);
+    scene.add(sunLight.target);
+
+    // Procedural parchment ground with subtle cartographic graticule & compass rings
+    function createParchmentTexture() {
+      const c = document.createElement('canvas');
+      c.width = 512; c.height = 512;
+      const ctx = c.getContext('2d');
+      ctx.fillStyle = '#e4d5b7';
+      ctx.fillRect(0, 0, 512, 512);
+      for (let i = 0; i < 3600; i++) {
+        const x = Math.random() * 512, y = Math.random() * 512;
+        ctx.fillStyle = i % 2 === 0 ? 'rgba(120,88,48,0.035)' : 'rgba(255,248,232,0.045)';
+        ctx.fillRect(x, y, 2, 2);
+      }
+      ctx.strokeStyle = 'rgba(112, 82, 46, 0.12)';
+      ctx.lineWidth = 1;
+      for (let g = 0; g <= 512; g += 64) {
+        ctx.beginPath(); ctx.moveTo(g, 0); ctx.lineTo(g, 512); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(0, g); ctx.lineTo(512, g); ctx.stroke();
+      }
+      const tex = new THREE.CanvasTexture(c);
+      tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+      tex.repeat.set(28, 28);
+      return tex;
+    }
+
+    const groundGeo = new THREE.PlaneGeometry(5200, 5200);
+    groundGeo.rotateX(-Math.PI / 2);
+    const groundMat = new THREE.MeshStandardMaterial({
+      map: createParchmentTexture(),
+      roughness: 0.95,
+      metalness: 0.02
+    });
+    const groundMesh = new THREE.Mesh(groundGeo, groundMat);
+    groundMesh.receiveShadow = true;
+    scene.add(groundMesh);
+
+    // Subtle glowing player presence marker ("Your Footsteps / Astrolabe")
+    const playerGroup = new THREE.Group();
+    const ringGeo = new THREE.RingGeometry(5.5, 7.6, 48);
+    ringGeo.rotateX(-Math.PI / 2);
+    const ringMat = new THREE.MeshBasicMaterial({ color: 0x2a9d8f, side: THREE.DoubleSide, transparent: true, opacity: 0.85 });
+    const playerRing = new THREE.Mesh(ringGeo, ringMat);
+    playerRing.position.y = 0.6;
+    playerGroup.add(playerRing);
+
+    const pulseGeo = new THREE.RingGeometry(7.8, 9.2, 48);
+    pulseGeo.rotateX(-Math.PI / 2);
+    const pulseMat = new THREE.MeshBasicMaterial({ color: 0x52b788, side: THREE.DoubleSide, transparent: true, opacity: 0.5 });
+    const pulseRing = new THREE.Mesh(pulseGeo, pulseMat);
+    pulseRing.position.y = 0.55;
+    playerGroup.add(pulseRing);
+
+    const crystalGeo = new THREE.OctahedronGeometry(3.4, 0);
+    const crystalMat = new THREE.MeshStandardMaterial({
+      color: 0x48cae4, emissive: 0x1d7874, emissiveIntensity: 0.75, roughness: 0.2, metalness: 0.6
+    });
+    const playerCrystal = new THREE.Mesh(crystalGeo, crystalMat);
+    playerCrystal.position.y = 9.5;
+    playerCrystal.castShadow = true;
+    playerGroup.add(playerCrystal);
+    scene.add(playerGroup);
+
+    // Floating arcane dust motes
+    const moteCount = 180;
+    const motePos = new Float32Array(moteCount * 3);
+    for (let i = 0; i < moteCount; i++) {
+      motePos[i * 3] = (Math.random() - 0.5) * 900;
+      motePos[i * 3 + 1] = 8 + Math.random() * 140;
+      motePos[i * 3 + 2] = (Math.random() - 0.5) * 900;
+    }
+    const moteGeo = new THREE.BufferGeometry();
+    moteGeo.setAttribute('position', new THREE.BufferAttribute(motePos, 3));
+    const moteMat = new THREE.PointsMaterial({ color: 0xf4d58d, size: 2.6, transparent: true, opacity: 0.55 });
+    const motes = new THREE.Points(moteGeo, moteMat);
+    scene.add(motes);
+
+    // ------------------------------------------------------------
+    // 2. Camera Rig:
+    //    - 1-finger drag: 360° orbit (theta) + pitch (phi) around target
+    //    - 2-finger pinch: zoom (radius)
+    //    - 2-finger drag: pan target across XZ ground plane
+    // ------------------------------------------------------------
+    const camState = {
+      target: new THREE.Vector3(0, 0, 0),
+      goalTarget: new THREE.Vector3(0, 0, 0),
+      theta: 0.62,
+      goalTheta: 0.62,
+      phi: 0.86,          // radians from vertical (0.34 near top-down -> 1.30 low scenic angle)
+      goalPhi: 0.86,
+      radius: 310,
+      goalRadius: 310,
+    };
+
+    const MIN_PHI = 0.30;
+    const MAX_PHI = 1.32;
+    const MIN_RADIUS = 70;
+    const MAX_RADIUS = 1150;
+
+    function panGroundByScreenDelta(dx, dy) {
+      const panScale = (camState.goalRadius / window.innerHeight) * 1.55;
+      // Forward vector on XZ plane (from camera toward target)
+      const forwardX = -Math.sin(camState.theta);
+      const forwardZ = -Math.cos(camState.theta);
+      // Right vector on XZ plane
+      const rightX = Math.cos(camState.theta);
+      const rightZ = -Math.sin(camState.theta);
+
+      camState.goalTarget.x -= (rightX * dx - forwardX * dy) * panScale;
+      camState.goalTarget.z -= (rightZ * dx - forwardZ * dy) * panScale;
+      checkRecenterVisibility();
+    }
+
+    function checkRecenterVisibility() {
+      const dist = camState.goalTarget.distanceTo(playerGroup.position);
+      recenterBtn.style.display = dist > 35 ? 'inline-block' : 'none';
+    }
+
+    recenterBtn.addEventListener('click', () => {
+      camState.goalTarget.copy(playerGroup.position);
+      recenterBtn.style.display = 'none';
+    });
+
+    toggleRealBtn.addEventListener('click', () => {
+      document.body.classList.toggle('show-real');
+      toggleRealBtn.classList.toggle('active', document.body.classList.contains('show-real'));
+    });
+
+    document.getElementById('cartouche-btn').addEventListener('click', () => {
+      gateModal.classList.remove('hidden');
+    });
+
+    // Touch Gesture State Machine
+    let touchMode = 'none'; // 'orbit' | 'panzoom'
+    let lastTouchX = 0, lastTouchY = 0;
+    let lastPinchDist = 0;
+    let lastMidX = 0, lastMidY = 0;
+
+    canvas.addEventListener('touchstart', (e) => {
+      e.preventDefault();
+      if (e.touches.length === 1) {
+        touchMode = 'orbit';
+        lastTouchX = e.touches[0].clientX;
+        lastTouchY = e.touches[0].clientY;
+      } else if (e.touches.length >= 2) {
+        touchMode = 'panzoom';
+        const dx = e.touches[1].clientX - e.touches[0].clientX;
+        const dy = e.touches[1].clientY - e.touches[0].clientY;
+        lastPinchDist = Math.hypot(dx, dy);
+        lastMidX = (e.touches[0].clientX + e.touches[1].clientX) * 0.5;
+        lastMidY = (e.touches[0].clientY + e.touches[1].clientY) * 0.5;
+      }
+    }, { passive: false });
+
+    canvas.addEventListener('touchmove', (e) => {
+      e.preventDefault();
+      if (e.touches.length === 1 && touchMode === 'orbit') {
+        const x = e.touches[0].clientX;
+        const y = e.touches[0].clientY;
+        const dx = x - lastTouchX;
+        const dy = y - lastTouchY;
+        lastTouchX = x;
+        lastTouchY = y;
+
+        camState.goalTheta -= dx * 0.0072;
+        camState.goalPhi = Math.max(MIN_PHI, Math.min(MAX_PHI, camState.goalPhi - dy * 0.0058));
+      } else if (e.touches.length >= 2) {
+        const dx = e.touches[1].clientX - e.touches[0].clientX;
+        const dy = e.touches[1].clientY - e.touches[0].clientY;
+        const dist = Math.hypot(dx, dy);
+        const midX = (e.touches[0].clientX + e.touches[1].clientX) * 0.5;
+        const midY = (e.touches[0].clientY + e.touches[1].clientY) * 0.5;
+
+        if (touchMode !== 'panzoom') {
+          touchMode = 'panzoom';
+          lastPinchDist = dist;
+          lastMidX = midX;
+          lastMidY = midY;
+          return;
+        }
+
+        if (lastPinchDist > 8 && dist > 8) {
+          const scale = lastPinchDist / dist;
+          camState.goalRadius = Math.max(MIN_RADIUS, Math.min(MAX_RADIUS, camState.goalRadius * scale));
+        }
+        panGroundByScreenDelta(midX - lastMidX, midY - lastMidY);
+
+        lastPinchDist = dist;
+        lastMidX = midX;
+        lastMidY = midY;
+      }
+    }, { passive: false });
+
+    canvas.addEventListener('touchend', (e) => {
+      if (e.touches.length === 0) {
+        touchMode = 'none';
+      } else if (e.touches.length === 1) {
+        touchMode = 'orbit';
+        lastTouchX = e.touches[0].clientX;
+        lastTouchY = e.touches[0].clientY;
+      }
+    });
+
+    // Mouse / Trackpad support for desktop
+    let mouseMode = 'none';
+    let lastMouseX = 0, lastMouseY = 0;
+    canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+    canvas.addEventListener('mousedown', (e) => {
+      lastMouseX = e.clientX;
+      lastMouseY = e.clientY;
+      mouseMode = (e.button === 2 || e.shiftKey) ? 'pan' : 'orbit';
+    });
+    window.addEventListener('mousemove', (e) => {
+      if (mouseMode === 'none') return;
+      const dx = e.clientX - lastMouseX;
+      const dy = e.clientY - lastMouseY;
+      lastMouseX = e.clientX;
+      lastMouseY = e.clientY;
+      if (mouseMode === 'orbit') {
+        camState.goalTheta -= dx * 0.0058;
+        camState.goalPhi = Math.max(MIN_PHI, Math.min(MAX_PHI, camState.goalPhi - dy * 0.0048));
+      } else {
+        panGroundByScreenDelta(dx, dy);
+      }
+    });
+    window.addEventListener('mouseup', () => { mouseMode = 'none'; });
+    canvas.addEventListener('wheel', (e) => {
+      e.preventDefault();
+      if (e.ctrlKey || Math.abs(e.deltaX) < Math.abs(e.deltaY)) {
+        const factor = Math.exp(e.deltaY * 0.0014);
+        camState.goalRadius = Math.max(MIN_RADIUS, Math.min(MAX_RADIUS, camState.goalRadius * factor));
+      } else {
+        panGroundByScreenDelta(-e.deltaX, -e.deltaY);
+      }
+    }, { passive: false });
+
+    // ------------------------------------------------------------
+    // 3. Coordinate Projection & Deterministic Fantasy Translator
+    // ------------------------------------------------------------
+    let originLat = 31.2235;
+    let originLon = 121.4453;
+    let lastLoadedLat = null;
+    let lastLoadedLon = null;
+
+    function latLonToXZ(lat, lon) {
+      const metersPerDegLat = 111132.92;
+      const metersPerDegLon = 111412.84 * Math.cos((originLat * Math.PI) / 180);
+      return {
+        x: (lon - originLon) * metersPerDegLon,
+        z: -(lat - originLat) * metersPerDegLat
+      };
+    }
+
+    function hashSeed(str) {
+      let h = 2166136261 >>> 0;
+      for (let i = 0; i < str.length; i++) {
+        h ^= str.charCodeAt(i);
+        h = Math.imul(h, 16777619);
+      }
+      return h >>> 0;
+    }
+
+    const PREFIXES = ['星澜', '秘银', '古橡', '晨曦', '苍翠', '暮光', '白鸦', '琥珀', '霜月', '金钟', '赤铁', '迷雾', '风语', '圣辉', '黑曜', '青石'];
+
+    function translateToFantasy(tags = {}, height = 12, lat = 0, lon = 0) {
+      const realName = tags.name || tags['name:zh'] || tags['name:en'] || '';
+      const h = hashSeed(`${realName}_${lat.toFixed(4)}_${lon.toFixed(4)}`);
+      const pfx = PREFIXES[h % PREFIXES.length];
+
+      const amenity = tags.amenity || '';
+      const shop = tags.shop || '';
+      const railway = tags.railway || '';
+      const station = tags.station || '';
+      const leisure = tags.leisure || '';
+      const historic = tags.historic || '';
+      const tourism = tags.tourism || '';
+
+      if (railway === 'station' || railway === 'subway_entrance' || station === 'subway') {
+        return { fantasy: `${pfx}地底传送阵`, real: realName || '地铁出入口', kind: 'portal' };
+      }
+      if (amenity === 'place_of_worship' || realName.includes('寺') || realName.includes('堂') || historic) {
+        return { fantasy: `${pfx}古圣殿`, real: realName || '圣所', kind: 'sanctum' };
+      }
+      if (amenity === 'cafe' || amenity === 'bar' || amenity === 'pub' || amenity === 'restaurant') {
+        return { fantasy: `${pfx}吟游酒馆`, real: realName || '酒馆食肆', kind: 'tavern' };
+      }
+      if (shop === 'convenience' || shop === 'supermarket' || amenity === 'pharmacy') {
+        return { fantasy: `${pfx}炼金补给铺`, real: realName || '补给铺', kind: 'alchemy' };
+      }
+      if (amenity === 'bank' || amenity === 'atm') {
+        return { fantasy: `${pfx}地精秘银库`, real: realName || '钱庄金库', kind: 'vault' };
+      }
+      if (amenity === 'hospital' || amenity === 'clinic') {
+        return { fantasy: `${pfx}圣光治愈所`, real: realName || '治愈所', kind: 'healer' };
+      }
+      if (amenity === 'school' || amenity === 'university' || amenity === 'library') {
+        return { fantasy: `${pfx}大魔导书院`, real: realName || '书院', kind: 'academy' };
+      }
+      if (leisure === 'park' || leisure === 'garden') {
+        return { fantasy: `${pfx}精灵迷雾林`, real: realName || '林苑', kind: 'grove' };
+      }
+      if (height >= 95) {
+        return { fantasy: `${pfx}通天奥术塔`, real: realName || `${Math.round(height)}m 高塔`, kind: 'spire' };
+      }
+      if (shop === 'mall' || shop === 'department_store' || tourism === 'hotel' || height >= 36) {
+        return { fantasy: `${pfx}自由商会殿`, real: realName || '商会大厅', kind: 'guild' };
+      }
+      if (realName) {
+        return { fantasy: `${pfx}石木工坊`, real: realName, kind: 'house' };
+      }
+      return null;
+    }
+
+    // ------------------------------------------------------------
+    // 4. Procedural 3D Fantasy World Builder from Live OSM Vectors
+    // ------------------------------------------------------------
+    const worldGroup = new THREE.Group();
+    scene.add(worldGroup);
+    let activeLabels = [];
+
+    const sharedMats = {
+      water: new THREE.MeshStandardMaterial({
+        color: 0x2c6e7f, emissive: 0x0f3542, emissiveIntensity: 0.35, roughness: 0.22, metalness: 0.55
+      }),
+      park: new THREE.MeshStandardMaterial({
+        color: 0x8fa876, roughness: 0.92, metalness: 0.02, polygonOffset: true, polygonOffsetFactor: -1
+      }),
+      imperialRoad: new THREE.MeshStandardMaterial({
+        color: 0xc9ab74, emissive: 0x4a3514, emissiveIntensity: 0.12, roughness: 0.78
+      }),
+      stoneRoad: new THREE.MeshStandardMaterial({
+        color: 0xb7a58a, roughness: 0.9
+      }),
+      alleyRoad: new THREE.MeshStandardMaterial({
+        color: 0xcab99b, roughness: 0.95
+      }),
+      cottageWall: new THREE.MeshStandardMaterial({ color: 0xe8dcc4, roughness: 0.88 }),
+      cottageRoof: new THREE.MeshStandardMaterial({ color: 0x9e583c, roughness: 0.82 }),
+      guildWall: new THREE.MeshStandardMaterial({ color: 0xd6ccb8, roughness: 0.78 }),
+      guildRoof: new THREE.MeshStandardMaterial({ color: 0x455a64, roughness: 0.72 }),
+      spireBody: new THREE.MeshStandardMaterial({
+        color: 0x384659, emissive: 0x122033, emissiveIntensity: 0.35, roughness: 0.38, metalness: 0.52
+      }),
+      spireCrown: new THREE.MeshStandardMaterial({
+        color: 0xf3ca69, emissive: 0xc88a1e, emissiveIntensity: 0.75, roughness: 0.25, metalness: 0.7
+      }),
+      treeTrunk: new THREE.MeshStandardMaterial({ color: 0x5c4028, roughness: 0.95 }),
+      treeFoliage: new THREE.MeshStandardMaterial({ color: 0x4c6e49, roughness: 0.86 }),
+      portalRing: new THREE.MeshBasicMaterial({ color: 0x64dfdf, side: THREE.DoubleSide, transparent: true, opacity: 0.82 })
+    };
+
+    function clearWorld() {
+      while (worldGroup.children.length > 0) {
+        const obj = worldGroup.children.pop();
+        if (obj.geometry) obj.geometry.dispose();
+      }
+      labelsLayer.innerHTML = '';
+      activeLabels = [];
+    }
+
+    function buildRibbonGeometry(points, halfWidth, yOffset) {
+      if (points.length < 2) return null;
+      const positions = [];
+      const indices = [];
+      let vertIdx = 0;
+
+      for (let i = 0; i < points.length - 1; i++) {
+        const p0 = points[i];
+        const p1 = points[i + 1];
+        const dx = p1.x - p0.x;
+        const dz = p1.z - p0.z;
+        const len = Math.hypot(dx, dz);
+        if (len < 0.2) continue;
+        const nx = (-dz / len) * halfWidth;
+        const nz = (dx / len) * halfWidth;
+
+        positions.push(
+          p0.x + nx, yOffset, p0.z + nz,
+          p0.x - nx, yOffset, p0.z - nz,
+          p1.x + nx, yOffset, p1.z + nz,
+          p1.x - nx, yOffset, p1.z - nz
+        );
+        indices.push(vertIdx, vertIdx + 1, vertIdx + 2, vertIdx + 1, vertIdx + 3, vertIdx + 2);
+        vertIdx += 4;
+      }
+      if (positions.length === 0) return null;
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+      geo.setIndex(indices);
+      geo.computeVertexNormals();
+      return geo;
+    }
+
+    function addLabel(x, y, z, info) {
+      if (activeLabels.length >= 36) return;
+      // Avoid crowding nearby labels
+      for (const existing of activeLabels) {
+        if (Math.hypot(existing.pos.x - x, existing.pos.z - z) < 68) return;
+      }
+      const el = document.createElement('div');
+      el.className = `map-label ${info.kind === 'spire' ? 'spire' : ''}`;
+      el.innerHTML = `<div class="fantasy-name">${info.fantasy}</div><br/><div class="real-name">${info.real}</div>`;
+      labelsLayer.appendChild(el);
+      activeLabels.push({ el, pos: new THREE.Vector3(x, y, z) });
+    }
+
+    function parseHeight(tags) {
+      if (tags.height) {
+        const v = parseFloat(String(tags.height).replace(/[^\d.]/g, ''));
+        if (!isNaN(v) && v > 2) return Math.min(v, 640);
+      }
+      if (tags['building:levels']) {
+        const lv = parseFloat(tags['building:levels']);
+        if (!isNaN(lv) && lv > 0) return Math.min(lv * 3.6, 500);
+      }
+      const b = tags.building;
+      if (b === 'commercial' || b === 'office' || b === 'hotel') return 26 + (Math.random() * 24);
+      if (b === 'apartments' || b === 'residential') return 14 + (Math.random() * 14);
+      return 8.5 + Math.random() * 7.5;
+    }
+
+    function buildFantasyWorld(osmData) {
+      clearWorld();
+      const nodes = new Map();
+      for (const el of osmData.elements || []) {
+        if (el.type === 'node') {
+          nodes.set(el.id, el);
+        }
+      }
+
+      const treePositions = [];
+
+      for (const el of osmData.elements || []) {
+        const tags = el.tags || {};
+
+        // Standalone POIs (Metro portals, notable temples/cafes)
+        if (el.type === 'node' && (tags.railway === 'subway_entrance' || tags.amenity || tags.shop)) {
+          const p = latLonToXZ(el.lat, el.lon);
+          if (Math.abs(p.x) > 850 || Math.abs(p.z) > 850) continue;
+
+          if (tags.railway === 'subway_entrance' || tags.station === 'subway') {
+            const pGeo = new THREE.RingGeometry(4.2, 6.2, 24);
+            pGeo.rotateX(-Math.PI / 2);
+            const pMesh = new THREE.Mesh(pGeo, sharedMats.portalRing);
+            pMesh.position.set(p.x, 0.45, p.z);
+            worldGroup.add(pMesh);
+          }
+          const info = translateToFantasy(tags, 10, el.lat, el.lon);
+          if (info && (tags.railway === 'subway_entrance' || tags.name)) {
+            addLabel(p.x, 14, p.z, info);
+          }
+          continue;
+        }
+
+        if (el.type !== 'way' || !Array.isArray(el.nodes) || el.nodes.length < 2) continue;
+
+        const pts = [];
+        let sumLat = 0, sumLon = 0;
+        for (const nid of el.nodes) {
+          const nd = nodes.get(nid);
+          if (nd) {
+            pts.push(latLonToXZ(nd.lat, nd.lon));
+            sumLat += nd.lat;
+            sumLon += nd.lon;
+          }
+        }
+        if (pts.length < 2) continue;
+        const cLat = sumLat / pts.length;
+        const cLon = sumLon / pts.length;
+        const isClosed = el.nodes[0] === el.nodes[el.nodes.length - 1] && pts.length >= 4;
+
+        // 1) Waterways & Lakes
+        if (tags.waterway || tags.natural === 'water' || tags.water) {
+          if (isClosed && tags.waterway !== 'river' && tags.waterway !== 'canal' && tags.waterway !== 'stream') {
+            const shape = new THREE.Shape();
+            shape.moveTo(pts[0].x, -pts[0].z);
+            for (let i = 1; i < pts.length; i++) shape.lineTo(pts[i].x, -pts[i].z);
+            const geo = new THREE.ShapeGeometry(shape);
+            geo.rotateX(-Math.PI / 2);
+            const mesh = new THREE.Mesh(geo, sharedMats.water);
+            mesh.position.y = 0.18;
+            worldGroup.add(mesh);
+          } else {
+            const w = tags.waterway === 'river' ? 18 : (tags.waterway === 'canal' ? 9 : 4.5);
+            const rGeo = buildRibbonGeometry(pts, w, 0.2);
+            if (rGeo) worldGroup.add(new THREE.Mesh(rGeo, sharedMats.water));
+          }
+          continue;
+        }
+
+        // 2) Parks, Gardens & Misty Woods
+        if (isClosed && (tags.leisure === 'park' || tags.leisure === 'garden' || tags.landuse === 'grass' || tags.landuse === 'forest' || tags.landuse === 'meadow')) {
+          const shape = new THREE.Shape();
+          shape.moveTo(pts[0].x, -pts[0].z);
+          for (let i = 1; i < pts.length; i++) shape.lineTo(pts[i].x, -pts[i].z);
+          const geo = new THREE.ShapeGeometry(shape);
+          geo.rotateX(-Math.PI / 2);
+          const mesh = new THREE.Mesh(geo, sharedMats.park);
+          mesh.position.y = 0.12;
+          mesh.receiveShadow = true;
+          worldGroup.add(mesh);
+
+          // Scatter elven conifers inside park bounds
+          let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+          for (const p of pts) {
+            if (p.x < minX) minX = p.x; if (p.x > maxX) maxX = p.x;
+            if (p.z < minZ) minZ = p.z; if (p.z > maxZ) maxZ = p.z;
+          }
+          const areaEst = (maxX - minX) * (maxZ - minZ);
+          const count = Math.min(28, Math.max(3, Math.floor(areaEst / 950)));
+          for (let t = 0; t < count; t++) {
+            const tx = minX + Math.random() * (maxX - minX);
+            const tz = minZ + Math.random() * (maxZ - minZ);
+            if (treePositions.length < 600) {
+              treePositions.push({ x: tx, z: tz, s: 0.75 + Math.random() * 0.65 });
+            }
+          }
+          const info = translateToFantasy(tags, 6, cLat, cLon);
+          if (info && tags.name) addLabel((minX + maxX) * 0.5, 16, (minZ + maxZ) * 0.5, info);
+          continue;
+        }
+
+        // 3) Roads & Causeways
+        if (tags.highway) {
+          const hw = tags.highway;
+          let halfW = 2.4;
+          let mat = sharedMats.alleyRoad;
+          let yOff = 0.24;
+          if (hw === 'motorway' || hw === 'trunk' || hw === 'primary') {
+            halfW = 6.8; mat = sharedMats.imperialRoad; yOff = 0.34;
+          } else if (hw === 'secondary' || hw === 'tertiary') {
+            halfW = 4.4; mat = sharedMats.stoneRoad; yOff = 0.29;
+          }
+          if (tags.bridge === 'yes') yOff += 1.6;
+          const rGeo = buildRibbonGeometry(pts, halfW, yOff);
+          if (rGeo) {
+            const m = new THREE.Mesh(rGeo, mat);
+            m.receiveShadow = true;
+            worldGroup.add(m);
+          }
+          continue;
+        }
+
+        // 4) Real 3D Buildings -> Fantasy Cottages, Guildhalls & Arcane Spires
+        if (tags.building && pts.length >= 4) {
+          const height = parseHeight(tags);
+          const shape = new THREE.Shape();
+          shape.moveTo(pts[0].x, -pts[0].z);
+          let cx = 0, cz = 0;
+          let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+          for (let i = 1; i < pts.length; i++) {
+            shape.lineTo(pts[i].x, -pts[i].z);
+          }
+          for (const p of pts) {
+            cx += p.x; cz += p.z;
+            if (p.x < minX) minX = p.x; if (p.x > maxX) maxX = p.x;
+            if (p.z < minZ) minZ = p.z; if (p.z > maxZ) maxZ = p.z;
+          }
+          cx /= pts.length; cz /= pts.length;
+          const span = Math.max(8, Math.min(maxX - minX, maxZ - minZ));
+
+          const extrudeGeo = new THREE.ExtrudeGeometry(shape, { depth: height, bevelEnabled: false });
+          extrudeGeo.rotateX(-Math.PI / 2);
+
+          const isSpire = height >= 95;
+          const isGuild = !isSpire && (height >= 32 || span > 34);
+
+          const wallMat = isSpire ? sharedMats.spireBody : (isGuild ? sharedMats.guildWall : sharedMats.cottageWall);
+          const bMesh = new THREE.Mesh(extrudeGeo, wallMat);
+          bMesh.castShadow = true;
+          bMesh.receiveShadow = true;
+          worldGroup.add(bMesh);
+
+          // Crown / Pitched Fantasy Roof
+          if (isSpire) {
+            const crownH = Math.max(18, height * 0.22);
+            const spireCone = new THREE.ConeGeometry(Math.max(6, span * 0.34), crownH, 6);
+            const cMesh = new THREE.Mesh(spireCone, sharedMats.spireCrown);
+            cMesh.position.set(cx, height + crownH * 0.5, cz);
+            cMesh.castShadow = true;
+            worldGroup.add(cMesh);
+
+            const haloGeo = new THREE.RingGeometry(span * 0.42, span * 0.5, 24);
+            haloGeo.rotateX(-Math.PI / 2);
+            const haloMesh = new THREE.Mesh(haloGeo, sharedMats.spireCrown);
+            haloMesh.position.set(cx, height + crownH * 0.35, cz);
+            worldGroup.add(haloMesh);
+          } else {
+            const roofH = Math.min(11, Math.max(3.6, span * 0.28));
+            const roofGeo = new THREE.ConeGeometry(Math.max(4.5, span * 0.54), roofH, 4);
+            roofGeo.rotateY(Math.PI * 0.25);
+            const rMesh = new THREE.Mesh(roofGeo, isGuild ? sharedMats.guildRoof : sharedMats.cottageRoof);
+            rMesh.position.set(cx, height + roofH * 0.48, cz);
+            rMesh.castShadow = true;
+            worldGroup.add(rMesh);
+          }
+
+          if (tags.name || isSpire) {
+            const info = translateToFantasy(tags, height, cLat, cLon);
+            if (info) addLabel(cx, height + (isSpire ? 28 : 12), cz, info);
+          }
+        }
+      }
+
+      // Instanced Elven Conifers for silky 60fps mobile rendering
+      if (treePositions.length > 0) {
+        const trunkGeo = new THREE.CylinderGeometry(0.6, 0.9, 4.2, 6);
+        const coneGeo = new THREE.ConeGeometry(4.2, 11.5, 7);
+        const trunks = new THREE.InstancedMesh(trunkGeo, sharedMats.treeTrunk, treePositions.length);
+        const crowns = new THREE.InstancedMesh(coneGeo, sharedMats.treeFoliage, treePositions.length);
+        crowns.castShadow = true;
+
+        const dummy = new THREE.Object3D();
+        treePositions.forEach((t, idx) => {
+          dummy.position.set(t.x, 2.1 * t.s, t.z);
+          dummy.scale.setScalar(t.s);
+          dummy.updateMatrix();
+          trunks.setMatrixAt(idx, dummy.matrix);
+
+          dummy.position.set(t.x, 8.2 * t.s, t.z);
+          dummy.scale.setScalar(t.s);
+          dummy.updateMatrix();
+          crowns.setMatrixAt(idx, dummy.matrix);
+        });
+        worldGroup.add(trunks);
+        worldGroup.add(crowns);
+      }
+    }
+
+    // ------------------------------------------------------------
+    // 5. Multi-Mirror Overpass Fetcher (Shanghai Mobile Friendly)
+    // ------------------------------------------------------------
+    const OVERPASS_ENDPOINTS = [
+      'https://overpass.kumi.systems/api/interpreter',
+      'https://overpass-api.de/api/interpreter',
+      'https://maps.mail.ru/osm/tools/overpass/api/interpreter'
+    ];
+
+    let isFetchingMap = false;
+
+    async function loadSurroundingWorld(lat, lon, labelText = '') {
+      if (isFetchingMap) return;
+      isFetchingMap = true;
+      loadingToast.classList.add('visible');
+
+      originLat = lat;
+      originLon = lon;
+      lastLoadedLat = lat;
+      lastLoadedLon = lon;
+
+      playerGroup.position.set(0, 0, 0);
+      camState.goalTarget.set(0, 0, 0);
+      recenterBtn.style.display = 'none';
+
+      if (labelText) {
+        regionTitle.textContent = `异界舆图 · ${labelText}`;
+      } else {
+        regionTitle.textContent = `异界舆图 · ${lat.toFixed(3)}°N ${lon.toFixed(3)}°E`;
+      }
+
+      const radius = 680;
+      const query = `[out:json][timeout:18];(way["building"](around:${radius},${lat},${lon});way["highway"](around:${radius},${lat},${lon});way["waterway"](around:${radius},${lat},${lon});way["natural"="water"](around:${radius},${lat},${lon});way["leisure"~"park|garden"](around:${radius},${lat},${lon});way["landuse"~"grass|forest|meadow"](around:${radius},${lat},${lon});node["railway"="subway_entrance"](around:${radius},${lat},${lon});node["amenity"~"cafe|place_of_worship|bank|hospital|library|university"](around:480,${lat},${lon}););(._;>;);out body;`;
+
+      let fetched = null;
+      for (const endpoint of OVERPASS_ENDPOINTS) {
+        try {
+          const ctrl = new AbortController();
+          const timer = setTimeout(() => ctrl.abort(), 12000);
+          const res = await fetch(endpoint, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8' },
+            body: 'data=' + encodeURIComponent(query),
+            signal: ctrl.signal
+          });
+          clearTimeout(timer);
+          if (res.ok) {
+            fetched = await res.json();
+            if (fetched && Array.isArray(fetched.elements) && fetched.elements.length > 0) break;
+          }
+        } catch (_) {
+          // Automatically fall over to next mirror
+        }
+      }
+
+      if (fetched && fetched.elements) {
+        buildFantasyWorld(fetched);
+      }
+      loadingToast.classList.remove('visible');
+      isFetchingMap = false;
+    }
+
+    // ------------------------------------------------------------
+    // 6. Real Geolocation Request + Continuous WatchPosition
+    // ------------------------------------------------------------
+    let watchId = null;
+
+    function startLiveGeolocation(triggeredByUser = false) {
+      if (!('geolocation' in navigator)) {
+        gateStatus.textContent = '当前浏览器不支持定位接口，请直接点选或输入路名。';
+        return;
+      }
+      gateStatus.textContent = '请在系统弹窗中点击“允许”获取你当前的真实位置…';
+
+      navigator.geolocation.getCurrentPosition(
+        (pos) => {
+          const { latitude, longitude } = pos.coords;
+          gpsDot.classList.add('live');
+          gateModal.classList.add('hidden');
+          gateStatus.textContent = '';
+          loadSurroundingWorld(latitude, longitude, '当前脚下领域');
+
+          if (watchId === null) {
+            watchId = navigator.geolocation.watchPosition(
+              (wPos) => {
+                const { latitude: wLat, longitude: wLon } = wPos.coords;
+                gpsDot.classList.add('live');
+                if (lastLoadedLat !== null) {
+                  const p = latLonToXZ(wLat, wLon);
+                  playerGroup.position.set(p.x, 0, p.z);
+                  // Reload world seamlessly if user walked > 300m
+                  if (Math.hypot(p.x, p.z) > 300 && !isFetchingMap) {
+                    loadSurroundingWorld(wLat, wLon, '当前脚下领域');
+                  }
+                }
+              },
+              () => {},
+              { enableHighAccuracy: true, maximumAge: 5000, timeout: 15000 }
+            );
+          }
+        },
+        (err) => {
+          if (err.code === 1) {
+            gateStatus.textContent = '定位权限尚未开启，可在浏览器地址栏开启定位，或直接输入你在上海的路名。';
+          } else {
+            gateStatus.textContent = triggeredByUser
+              ? '暂未收到 GPS 信号，可再试一次或直接选择下方街区。'
+              : '点击上方按钮唤起定位授权，或直接输入所在街区。';
+          }
+        },
+        { enableHighAccuracy: true, timeout: 10000, maximumAge: 10000 }
+      );
+    }
+
+    document.getElementById('btn-request-gps').addEventListener('click', () => {
+      startLiveGeolocation(true);
+    });
+
+    // Preset chips
+    document.querySelectorAll('.preset-chip').forEach((chip) => {
+      chip.addEventListener('click', () => {
+        const lat = parseFloat(chip.dataset.lat);
+        const lon = parseFloat(chip.dataset.lon);
+        const name = chip.dataset.name;
+        gateModal.classList.add('hidden');
+        loadSurroundingWorld(lat, lon, name);
+      });
+    });
+
+    // Place / Street Search
+    async function searchPlace() {
+      const q = document.getElementById('place-input').value.trim();
+      if (!q) return;
+      gateStatus.textContent = `正在寻访「${q}」的坐标…`;
+      try {
+        const queryText = q.includes('上海') || q.includes('市') ? q : `上海 ${q}`;
+        const url = `https://nominatim.openstreetmap.org/search?format=json&limit=1&q=${encodeURIComponent(queryText)}`;
+        const res = await fetch(url, { headers: { 'Accept-Language': 'zh-CN,zh' } });
+        const arr = await res.json();
+        if (Array.isArray(arr) && arr.length > 0) {
+          gateModal.classList.add('hidden');
+          gateStatus.textContent = '';
+          loadSurroundingWorld(parseFloat(arr[0].lat), parseFloat(arr[0].lon), q);
+        } else {
+          gateStatus.textContent = `未找到「${q}」，试试输入更具体的路名或地标。`;
+        }
+      } catch (_) {
+        gateStatus.textContent = '地名检索网络繁忙，请先点选下方上海街区或使用实时定位。';
+      }
+    }
+
+    document.getElementById('place-search-btn').addEventListener('click', searchPlace);
+    document.getElementById('place-input').addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') searchPlace();
+    });
+
+    // Pre-render gentle background preview + immediately prompt geolocation on open
+    loadSurroundingWorld(31.2235, 121.4453, '静安古域');
+    startLiveGeolocation(false);
+
+    // ------------------------------------------------------------
+    // 7. Render Loop & Label Projection
+    // ------------------------------------------------------------
+    const projVec = new THREE.Vector3();
+    const clock = new THREE.Clock();
+
+    function animate() {
+      requestAnimationFrame(animate);
+      const t = clock.getElapsedTime();
+
+      // Smooth spring-like damping on camera orbit, pitch, zoom & pan
+      const damp = 0.14;
+      camState.theta += (camState.goalTheta - camState.theta) * damp;
+      camState.phi += (camState.goalPhi - camState.phi) * damp;
+      camState.radius += (camState.goalRadius - camState.radius) * damp;
+      camState.target.lerp(camState.goalTarget, damp);
+
+      const sinPhi = Math.sin(camState.phi);
+      const cosPhi = Math.cos(camState.phi);
+      camera.position.set(
+        camState.target.x + camState.radius * sinPhi * Math.sin(camState.theta),
+        camState.target.y + camState.radius * cosPhi,
+        camState.target.z + camState.radius * sinPhi * Math.cos(camState.theta)
+      );
+      camera.lookAt(camState.target);
+
+      sunLight.position.set(camState.target.x + 260, 460, camState.target.z + 220);
+      sunLight.target.position.copy(camState.target);
+
+      // Animate player beacon & arcane motes
+      playerCrystal.rotation.y = t * 1.3;
+      playerCrystal.position.y = 9.5 + Math.sin(t * 2.6) * 1.4;
+      const pulse = 1 + (t * 0.75 % 1) * 1.4;
+      pulseRing.scale.setScalar(pulse);
+      pulseMat.opacity = 0.55 * (1 - (t * 0.75 % 1));
+      motes.rotation.y = t * 0.015;
+
+      renderer.render(scene, camera);
+
+      // Project floating calligraphy labels
+      const halfW = window.innerWidth * 0.5;
+      const halfH = window.innerHeight * 0.5;
+      for (const item of activeLabels) {
+        projVec.copy(item.pos);
+        const camDist = camera.position.distanceTo(projVec);
+        projVec.project(camera);
+        if (projVec.z > 1 || camDist > 780) {
+          item.el.style.opacity = '0';
+          continue;
+        }
+        const sx = projVec.x * halfW + halfW;
+        const sy = -projVec.y * halfH + halfH;
+        if (sx < -60 || sx > window.innerWidth + 60 || sy < -40 || sy > window.innerHeight + 40) {
+          item.el.style.opacity = '0';
+        } else {
+          item.el.style.opacity = '1';
+          item.el.style.transform = `translate3d(${sx.toFixed(1)}px, ${sy.toFixed(1)}px, 0) translate(-50%, -100%)`;
+        }
+      }
+    }
+
+    window.addEventListener('resize', () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+
+    animate();
+  </script>
+</body>
+</html>
